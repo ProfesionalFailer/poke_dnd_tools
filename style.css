@@ -218,3 +218,122 @@ button:hover {
 
 .btn-delete-saved { background-color: #f44336; }
 .btn-delete-saved:hover { background-color: #d32f2f; }
+
+/* ============================= */
+/* AUTOCOMPLETE */
+/* ============================= */
+
+.autocomplete-wrapper {
+    position: relative;
+    width: 100%;
+}
+
+.autocomplete-wrapper input {
+    width: 100%;
+    box-sizing: border-box;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.autocomplete-wrapper input:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(238, 21, 21, 0.12);
+}
+
+/* Suggestions dropdown */
+.autocomplete-list {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    width: 100%;
+    box-sizing: border-box;
+
+    background: white;
+    border: 1px solid #e0e0e0;
+    border-radius: 10px;
+
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+
+    max-height: 260px;
+    overflow-y: auto;
+    z-index: 1000;
+
+    padding: 5px;
+}
+
+/* Individual suggestions */
+.autocomplete-list > * {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+
+    padding: 11px 14px;
+    border: none;
+    border-radius: 7px;
+
+    background: transparent;
+    color: #333;
+
+    text-align: left;
+    font-size: 0.95em;
+    font-weight: 500;
+
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.autocomplete-list > *:hover {
+    background: #fff0f0;
+    color: var(--primary);
+}
+
+/* Scrollbar */
+.autocomplete-list::-webkit-scrollbar {
+    width: 7px;
+}
+
+.autocomplete-list::-webkit-scrollbar-thumb {
+    background: #ccc;
+    border-radius: 10px;
+}
+
+.autocomplete-list::-webkit-scrollbar-thumb:hover {
+    background: #999;
+}
+
+/* Keyboard autocomplete selection */
+.autocomplete-list > .active,
+.autocomplete-list > [aria-selected="true"] {
+    background: #ffe1e1;
+    color: #ee1515;
+    outline: 2px solid rgba(238, 21, 21, 0.12);
+}
+
+/* Make keyboard focus visible */
+.autocomplete-list > *:focus-visible {
+    outline: 2px solid #ee1515;
+    outline-offset: -2px;
+}
+
+/* ============================= */
+/* MOBILE IMPROVEMENTS */
+/* ============================= */
+
+@media (max-width: 600px) {
+    .panel {
+        padding: 16px;
+    }
+
+    .actions {
+        grid-template-columns: 1fr;
+    }
+
+    .xp-info {
+        font-size: 0.75em;
+    }
+
+    .autocomplete-list {
+        max-height: 220px;
+    }
+}

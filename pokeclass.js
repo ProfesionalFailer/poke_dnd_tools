@@ -1,3 +1,101 @@
+class PmdSpriteUtils {
+  static TRACKER_URL = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/tracker.json';
+  static BASE_PORTRAIT_URL = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/portrait';
+  static trackerData = null;
+  static trackerPromise = null;
+
+  static FORM_ALIASES = {
+    alola: ['alola', 'alolan'],
+    galar: ['galar', 'galarian'],
+    hisui: ['hisui', 'hisuian'],
+    paldea: ['paldea', 'paldean'],
+    gmax: ['gigantamax', 'gmax'],
+    male: ['male', 'm'],
+    female: ['female', 'f'],
+    'mega-x': ['mega x', 'megax'],
+    'mega-y': ['mega y', 'megay']
+  };
+
+  static normalizeFormName(str) {
+    return String(str || '')
+      .toLowerCase()
+      .replace(/['’\-_]/g, ' ')
+      .replace(/\bform\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  static async getTracker() {
+    if (this.trackerData) return this.trackerData;
+    if (this.trackerPromise) return this.trackerPromise;
+
+    this.trackerPromise = fetch(this.TRACKER_URL)
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(data => {
+        this.trackerData = data;
+        return data;
+      })
+      .catch(err => {
+        console.warn('PMDCollab tracker.json non disponibile:', err);
+        return null;
+      })
+      .finally(() => {
+        this.trackerPromise = null;
+      });
+
+    return this.trackerPromise;
+  }
+
+  static hasNormalPortrait(node) {
+    if (!node) return false;
+    if (node.portrait_files && Object.keys(node.portrait_files).length > 0) return true;
+    return Boolean(node.portrait_complete);
+  }
+
+  static async getPortraitUrl(speciesId, pokemonSlug, speciesSlug, fallbackUrl = null) {
+    const paddedSpecies = String(speciesId).padStart(4, '0');
+    const baseUrl = `${this.BASE_PORTRAIT_URL}/${paddedSpecies}/Normal.png`;
+
+    // Forma base
+    if (!pokemonSlug || pokemonSlug === speciesSlug) {
+      return baseUrl;
+    }
+
+    const suffix = pokemonSlug.startsWith(`${speciesSlug}-`)
+      ? pokemonSlug.slice(speciesSlug.length + 1)
+      : pokemonSlug;
+
+    const normSuffix = this.normalizeFormName(suffix);
+    const candidates = new Set([normSuffix, ...(this.FORM_ALIASES[suffix] || [])]);
+
+    const tracker = await this.getTracker();
+    const speciesNode = tracker?.[paddedSpecies];
+    const subgroups = speciesNode?.subgroups;
+
+    if (subgroups) {
+      for (const [formIndex, formNode] of Object.entries(subgroups)) {
+        if (formIndex === '0000' || !formNode?.name) continue;
+
+        const normPmdName = this.normalizeFormName(formNode.name);
+        const isMatch =
+          candidates.has(normPmdName) ||
+          Array.from(candidates).some(c => normPmdName.includes(c) || c.includes(normPmdName));
+
+        if (isMatch && this.hasNormalPortrait(formNode)) {
+          return `${this.BASE_PORTRAIT_URL}/${paddedSpecies}/${formIndex}/Normal.png`;
+        }
+      }
+    }
+
+    // Se la forma non esiste ancora su PMDCollab, usa l'artwork PokéAPI o il ritratto base
+    return fallbackUrl || baseUrl;
+  }
+}
+
+
 class StatUtils {
 	static stats = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
 
@@ -267,7 +365,12 @@ class Pokemon {
 	}
 
 	async init(name_id, xp = 0) {
-		const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${name_id}`);
+		const resolvedSlug = typeof PokemonCatalog !== 'undefined'
+		? await PokemonCatalog.resolveIdentifier(name_id)
+		: String(name_id).trim().toLowerCase();
+
+		const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${resolvedSlug}`);
+		if (!res.ok) throw new Error(`Pokémon non trovato: ${name_id}`);
 		const data = await res.json();
 
 		this.id = data.id;
@@ -276,10 +379,35 @@ class Pokemon {
 		this.base_stats = Object.fromEntries(data.stats.map((x) => [StatUtils.nameCorrector(x.stat.name), x.base_stat]));
 		this.base_xp = data.base_experience;
 
-		const res2 = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${this.id}`);
+
+		const speciesUrl = data.species && data.species.url
+			? data.species.url
+			: `https://pokeapi.co/api/v2/pokemon-species/${this.id}`;
+		const res2 = await fetch(speciesUrl);
+		if (!res2.ok) throw new Error(`Specie non trovata per: ${this.name}`);
 		const data2 = await res2.json();
 
+		this.species_id = data2.id;
+    	this.species_name = data2.name;
 		this.growth_rate = GrowthUtils.nameCorrector(data2.growth_rate.name);
+
+		const fallbackArtwork = data.sprites?.other?.['official-artwork']?.front_default || data.sprites?.front_default || getSpriteUrl(this.species_id);
+			this.sprite_fallback = fallbackArtwork;
+			this.sprite_url = await PmdSpriteUtils.getPortraitUrl(
+			this.species_id,
+			this.name,
+			this.species_name,
+			fallbackArtwork
+		);
+
+		if (typeof PokemonCatalog !== 'undefined') {
+		const meta = PokemonCatalog.getFormMetadata(this.name, data2);
+			this.display_name = meta.displayName;
+			this.form_name = meta.formName;
+		} else {
+			this.display_name = this.name;
+			this.form_name = null;
+		}
 
 		this.levelUp(xp);
 	}

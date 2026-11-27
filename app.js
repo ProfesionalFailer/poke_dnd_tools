@@ -1,277 +1,591 @@
 let currentPokemon = null;
 
-function getSpriteUrl(id) {
-	return `https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/portrait/${id ? id.toString().padStart(4, '0') : '0000'}/Normal.png`;
-}
-
-// Elementi del DOM
+// -----------------------------------------------------------------------------
+// CONFIGURAZIONE E RIFERIMENTI DOM
+// -----------------------------------------------------------------------------
 const btnLoad = document.getElementById('btn-load');
 const loadingMsg = document.getElementById('loading-msg');
 const displayCard = document.getElementById('display-card');
 const savedListContainer = document.getElementById('saved-list');
 
-// Inizializza l'interfaccia dei salvataggi al caricamento della pagina
-document.addEventListener('DOMContentLoaded', renderSavedList);
+const pokeNameInput = document.getElementById('poke-name');
+const enemyNameInput = document.getElementById('enemy-name');
 
-// --- LOGICA DI CREAZIONE/CARICAMENTO POKÉMON --- //
-btnLoad.addEventListener('click', async () => {
-	const nameId = document.getElementById('poke-name').value.trim();
-	const level = parseInt(document.getElementById('poke-level').value);
-	const nature = document.getElementById('poke-nature').value.trim() || null;
-	const xp = parseInt(document.getElementById('poke-xp').value) || 0;
+const formSelectorContainer = document.getElementById('form-selector-container');
+const formSelector = document.getElementById('form-selector');
 
-	if (!nameId) return alert('Per favore, inserisci una specie o un ID Pokémon.');
-	if (nature && !NatureUtils.checkValid(nature)) return alert('Natura inserita non valida.');
+const SAVE_KEY = 'dnd_poke_saves';
 
-	await loadPokemonToDashboard(nameId, level, nature, xp);
-});
-
+// -----------------------------------------------------------------------------
+// FAKEMON
+// -----------------------------------------------------------------------------
 const fakemons = {
-	slowish: {
-		id: 6767,
-		name: 'Slowish',
-		type: ['Acqua', 'Folletto'],
-		base_stats: { hp: 100, atk: 60, def: 70, spa: 100, spd: 130, spe: 30 },
-		base_xp: 172,
-		growth_rate: 'medio-veloce',
-		sprite: 'sprites/unown.webp',
-	},
+    slowish: {
+        id: 6767,
+        name: 'Slowish',
+        display_name: 'Slowish',
+        type: ['Acqua', 'Folletto'],
+        base_stats: { hp: 100, atk: 60, def: 70, spa: 100, spd: 130, spe: 30 },
+        base_xp: 172,
+        growth_rate: 'medio-veloce',
+        sprite: 'sprites/unown.webp'
+    }
 };
 
-async function getFakemon(species, level, nature, xp) {
-	const pokemon = new Pokemon(level, nature);
-	Object.assign(pokemon, fakemons[species]);
-	pokemon.levelUp(xp);
+async function getFakemon(species, level, nature = null, xp = 0) {
+    const key = String(species).trim().toLowerCase();
+    const definition = fakemons[key];
 
-	return pokemon;
+    if (!definition) {
+        throw new Error(`Fakemon non trovato: ${species}`);
+    }
+
+    const pokemon = new Pokemon(level, nature);
+    Object.assign(pokemon, definition);
+
+    pokemon.species_id = null;
+    pokemon.species_name = definition.name;
+    pokemon.form_name = null;
+    pokemon.sprite_url = definition.sprite;
+    pokemon.sprite_fallback = null;
+
+    pokemon.levelUp(xp);
+    return pokemon;
 }
+
+function isFakemon(species) {
+    return Object.prototype.hasOwnProperty.call(
+        fakemons,
+        String(species).trim().toLowerCase()
+    );
+}
+
+async function createPokemon(species, level, nature = null, xp = 0) {
+    if (isFakemon(species)) {
+        return getFakemon(species, level, nature, xp);
+    }
+
+    return Pokemon.create(species, level, nature, xp);
+}
+
+// -----------------------------------------------------------------------------
+// INIZIALIZZAZIONE
+// -----------------------------------------------------------------------------
+document.addEventListener('DOMContentLoaded', () => {
+
+    // Register custom Pokémon before autocomplete initialization.
+    Object.entries(fakemons).forEach(([slug, pokemon]) => {
+        PokemonCatalog.addFakemon({
+            id: pokemon.id,
+            slug: slug,
+            name: pokemon.display_name || pokemon.name
+        });
+    });
+
+    renderSavedList();
+
+    PokemonCatalog.ensureLoaded().catch(error => {
+        console.warn('Precaricamento catalogo Pokémon non riuscito:', error);
+    });
+
+    const pokeSuggestions = document.getElementById('poke-name-suggestions');
+    const enemySuggestions = document.getElementById('enemy-name-suggestions');
+
+    PokemonCatalog.attachAutocomplete(pokeNameInput, pokeSuggestions);
+    PokemonCatalog.attachAutocomplete(enemyNameInput, enemySuggestions);
+
+});
+
+// -----------------------------------------------------------------------------
+// SELETTORE FORME
+// -----------------------------------------------------------------------------
+
+if (formSelector) {
+    formSelector.addEventListener('change', async () => {
+        if (!currentPokemon || !currentPokemon.species_id) return;
+
+        const selectedSlug = formSelector.value;
+        if (!selectedSlug || selectedSlug === currentPokemon.name) return;
+
+        const customName = document.getElementById('custom-save-name').value;
+
+        await loadPokemonToDashboard(
+            selectedSlug,
+            currentPokemon.level,
+            currentPokemon.nature,
+            currentPokemon.current_xp,
+            customName
+        );
+    });
+}
+
+// -----------------------------------------------------------------------------
+// CARICAMENTO POKÉMON
+// -----------------------------------------------------------------------------
+
+btnLoad.addEventListener('click', async () => {
+    const nameId = pokeNameInput.dataset.selectedSlug || pokeNameInput.value.trim();
+    const level = Number.parseInt(document.getElementById('poke-level').value, 10);
+    const nature = document.getElementById('poke-nature').value.trim() || null;
+    const xp = Number.parseInt(document.getElementById('poke-xp').value, 10) || 0;
+
+    if (!nameId) {
+        return alert('Per favore, inserisci una specie o un ID Pokémon.');
+    }
+
+    if (!Number.isInteger(level) || level < 1 || level > 100) {
+        return alert('Il livello deve essere compreso tra 1 e 100.');
+    }
+
+    if (xp < 0) {
+        return alert('I PE iniziali non possono essere negativi.');
+    }
+
+    if (nature && !NatureUtils.checkValid(nature)) {
+        return alert('Natura inserita non valida.');
+    }
+
+    await loadPokemonToDashboard(nameId, level, nature, xp);
+});
 
 async function loadPokemonToDashboard(species, level, nature, xp, customName = '') {
-	try {
-		loadingMsg.classList.remove('hidden');
-		btnLoad.disabled = true;
+    try {
+        loadingMsg.classList.remove('hidden');
+        btnLoad.disabled = true;
 
-		console.log(species);
-		console.log(typeof species);
-		console.log(species.toLowerCase());
+        currentPokemon = await createPokemon(species, level, nature, xp);
 
-		currentPokemon = Object.keys(fakemons).find((key) => key === species.toLowerCase())
-			? await getFakemon(species.toLowerCase(), level, nature, xp)
-			: await Pokemon.create(species, level, nature, xp);
-
-		document.getElementById('custom-save-name').value = customName; // Precompila se caricato dal party
-		updateUI();
-		displayCard.classList.remove('hidden');
-	} catch (error) {
-		console.error(error);
-		alert('Errore nel caricamento del Pokémon. Verifica la connessione o il nome/ID.');
-	} finally {
-		loadingMsg.classList.add('hidden');
-		btnLoad.disabled = false;
-	}
+        document.getElementById('custom-save-name').value = customName;
+        updateUI();
+        displayCard.classList.remove('hidden');
+    } catch (error) {
+        console.error(error);
+        alert('Errore nel caricamento del Pokémon. Verifica la connessione o il nome/ID.');
+    } finally {
+        loadingMsg.classList.add('hidden');
+        btnLoad.disabled = false;
+    }
 }
 
-// --- LOGICA ESPERIENZA --- //
-document.getElementById('btn-add-xp').addEventListener('click', () => {
-	if (!currentPokemon) return;
-	const rawXp = parseInt(document.getElementById('add-raw-xp').value);
-	if (!rawXp || rawXp <= 0) return;
+// -----------------------------------------------------------------------------
+// ESPERIENZA
+// -----------------------------------------------------------------------------
 
-	currentPokemon.levelUp(rawXp);
-	updateUI();
-	document.getElementById('add-raw-xp').value = '';
+document.getElementById('btn-add-xp').addEventListener('click', () => {
+    if (!currentPokemon) return;
+
+    const rawXp = Number.parseInt(document.getElementById('add-raw-xp').value, 10);
+    if (!Number.isInteger(rawXp) || rawXp <= 0) return;
+
+    currentPokemon.levelUp(rawXp);
+    updateUI();
+    document.getElementById('add-raw-xp').value = '';
 });
 
 document.getElementById('btn-defeat').addEventListener('click', async () => {
-	if (!currentPokemon) return;
-	const enemyName = document.getElementById('enemy-name').value.trim();
-	const enemyLevel = parseInt(document.getElementById('enemy-level').value);
+    if (!currentPokemon) return;
 
-	if (!enemyName || !enemyLevel) return alert('Inserisci il nome e il livello del nemico.');
+    const enemyName = enemyNameInput.dataset.selectedSlug || enemyNameInput.value.trim();
+    const enemyLevel = Number.parseInt(document.getElementById('enemy-level').value, 10);
 
-	try {
-		const btn = document.getElementById('btn-defeat');
-		btn.disabled = true;
-		btn.innerText = 'Calcolo...';
+    if (!enemyName || !Number.isInteger(enemyLevel) || enemyLevel < 1 || enemyLevel > 100) {
+        return alert('Inserisci il nome e un livello valido (1-100) per il nemico.');
+    }
 
-		const enemy = await Pokemon.create(enemyName, enemyLevel);
-		const gainedXp = enemy.given_xp;
+    const btn = document.getElementById('btn-defeat');
 
-		alert(`Hai sconfitto ${enemy.name}! Ottenuti ${gainedXp} PE.`);
-		currentPokemon.levelUp(gainedXp);
-		updateUI();
+    try {
+        btn.disabled = true;
+        btn.innerText = 'Calcolo...';
 
-		document.getElementById('enemy-name').value = '';
-		document.getElementById('enemy-level').value = '';
-	} catch (error) {
-		alert('Impossibile caricare i dati del Pokémon nemico. Verifica il nome.');
-	} finally {
-		const btn = document.getElementById('btn-defeat');
-		btn.disabled = false;
-		btn.innerText = 'Sconfiggi e Ottieni PE';
-	}
+        const enemy = await createPokemon(enemyName, enemyLevel);
+        const gainedXp = enemy.given_xp;
+
+        alert(`Hai sconfitto ${enemy.display_name || enemy.name}! Ottenuti ${gainedXp} PE.`);
+
+        currentPokemon.levelUp(gainedXp);
+        updateUI();
+
+        enemyNameInput.value = '';
+        delete enemyNameInput.dataset.selectedSlug;
+        document.getElementById('enemy-level').value = '';
+    } catch (error) {
+        console.error(error);
+        alert('Impossibile caricare i dati del Pokémon nemico. Verifica il nome.');
+    } finally {
+        btn.disabled = false;
+        btn.innerText = 'Sconfiggi e Ottieni PE';
+    }
 });
 
-// --- LOGICA DI SALVATAGGIO (CACHE BROWSER) --- //
+// -----------------------------------------------------------------------------
+// SALVATAGGI PARTY
+// -----------------------------------------------------------------------------
+
 document.getElementById('btn-save-poke').addEventListener('click', () => {
-	if (!currentPokemon) return;
+    if (!currentPokemon) return;
 
-	const customName = document.getElementById('custom-save-name').value.trim();
-	if (!customName) return alert('Devi inserire un nome personalizzato per salvare il Pokémon.');
+    const customName = document.getElementById('custom-save-name').value.trim();
 
-	const saves = getSaves();
+    if (!customName) {
+        return alert('Devi inserire un nome personalizzato per salvare il Pokémon.');
+    }
 
-	// Salviamo specie, livello, xp e natura (necessaria per ricostruire le stats corrette)
-	saves[customName] = { species: currentPokemon.name, level: currentPokemon.level, xp: currentPokemon.current_xp, nature: currentPokemon.nature };
+    const saves = getSaves();
 
-	localStorage.setItem('dnd_poke_saves', JSON.stringify(saves));
-	alert(`${customName} è stato salvato/aggiornato con successo!`);
-	renderSavedList();
+    saves[customName] = {
+        species: currentPokemon.name,
+        displayName: currentPokemon.display_name || currentPokemon.name,
+        level: currentPokemon.level,
+        xp: currentPokemon.current_xp,
+        nature: currentPokemon.nature
+    };
+
+    localStorage.setItem(SAVE_KEY, JSON.stringify(saves));
+
+    alert(`${customName} è stato salvato/aggiornato con successo!`);
+    renderSavedList();
 });
 
 function getSaves() {
-	const raw = localStorage.getItem('dnd_poke_saves');
-	return raw ? JSON.parse(raw) : {};
+    try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+        console.error('Impossibile leggere i salvataggi:', error);
+        return {};
+    }
 }
 
 function renderSavedList() {
-	const saves = getSaves();
-	const keys = Object.keys(saves);
+    const saves = getSaves();
+    const keys = Object.keys(saves);
 
-	if (keys.length === 0) {
-		savedListContainer.innerHTML = '<p>Nessun Pokémon salvato al momento.</p>';
-		return;
-	}
+    if (keys.length === 0) {
+        savedListContainer.innerHTML = '<p>Nessun Pokémon salvato al momento.</p>';
+        return;
+    }
 
-	savedListContainer.innerHTML = '';
+    savedListContainer.innerHTML = '';
 
-	keys.forEach((name) => {
-		const data = saves[name];
+    keys.forEach(name => {
+        const data = saves[name];
+        const label = data.displayName || data.species || 'Pokémon';
 
-		const itemDiv = document.createElement('div');
-		itemDiv.className = 'saved-item';
+        const itemDiv = document.createElement('div');
+        itemDiv.className = 'saved-item';
 
-		itemDiv.innerHTML = `
-            <div class="saved-info">
-                <strong>${name}</strong>
-                <span>${data.species.toUpperCase()} - Lvl: ${data.level} | PE: ${data.xp}</span>
-            </div>
-            <div class="saved-actions">
-                <button class="btn-load-saved" onclick="loadSaved('${name}')">Carica</button>
-                <button class="btn-edit-saved" onclick="editSaved('${name}')">DM Edit</button>
-                <button class="btn-delete-saved" onclick="deleteSaved('${name}')">X</button>
-            </div>
-        `;
-		savedListContainer.appendChild(itemDiv);
-	});
+        const infoDiv = document.createElement('div');
+        infoDiv.className = 'saved-info';
+
+        const nameElement = document.createElement('strong');
+        nameElement.textContent = name;
+
+        const detailsElement = document.createElement('span');
+        detailsElement.textContent = `${label} - Lvl: ${data.level} | PE: ${data.xp}`;
+
+        infoDiv.append(nameElement, detailsElement);
+
+        const actionsDiv = document.createElement('div');
+        actionsDiv.className = 'saved-actions';
+
+        const loadButton = document.createElement('button');
+        loadButton.className = 'btn-load-saved';
+        loadButton.textContent = 'Carica';
+        loadButton.addEventListener('click', () => window.loadSaved(name));
+
+        const editButton = document.createElement('button');
+        editButton.className = 'btn-edit-saved';
+        editButton.textContent = 'DM Edit';
+        editButton.addEventListener('click', () => window.editSaved(name));
+
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'btn-delete-saved';
+        deleteButton.textContent = 'X';
+        deleteButton.setAttribute('aria-label', `Elimina ${name}`);
+        deleteButton.addEventListener('click', () => window.deleteSaved(name));
+
+        actionsDiv.append(loadButton, editButton, deleteButton);
+        itemDiv.append(infoDiv, actionsDiv);
+        savedListContainer.appendChild(itemDiv);
+    });
 }
 
-// Funzioni richiamate dai pulsanti della lista salvataggi (devono essere globali)
-window.loadSaved = function (name) {
-	const saves = getSaves();
-	const data = saves[name];
-	if (data) {
-		loadPokemonToDashboard(data.species, data.level, data.nature, data.xp, name);
-	}
+// -----------------------------------------------------------------------------
+// FUNZIONI GLOBALI SALVATAGGI
+// -----------------------------------------------------------------------------
+
+window.loadSaved = function(name) {
+    const data = getSaves()[name];
+
+    if (data) {
+        loadPokemonToDashboard(
+            data.species,
+            data.level,
+            data.nature || null,
+            data.xp || 0,
+            name
+        );
+    }
 };
 
-window.editSaved = function (name) {
-	const saves = getSaves();
-	if (!saves[name]) return;
+window.editSaved = function(name) {
+    const saves = getSaves();
 
-	// Richieste manuali per il DM
-	const newLevel = prompt(`Inserisci il nuovo LIVELLO per ${name}:`, saves[name].level);
-	if (newLevel === null) return; // annullato
+    if (!saves[name]) return;
 
-	const newXp = prompt(`Inserisci i nuovi PUNTI ESPERIENZA (attuali) per ${name}:`, saves[name].xp);
-	if (newXp === null) return; // annullato
+    const newLevel = prompt(
+        `Inserisci il nuovo LIVELLO per ${name}:`,
+        saves[name].level
+    );
 
-	const parsedLevel = parseInt(newLevel);
-	const parsedXp = parseInt(newXp);
+    if (newLevel === null) return;
 
-	if (isNaN(parsedLevel) || isNaN(parsedXp) || parsedLevel < 1 || parsedLevel > 100) {
-		return alert('Valori non validi. Modifica annullata.');
-	}
+    const newXp = prompt(
+        `Inserisci i nuovi PUNTI ESPERIENZA (attuali) per ${name}:`,
+        saves[name].xp
+    );
 
-	saves[name].level = parsedLevel;
-	saves[name].xp = Math.max(0, parsedXp); // Niente PE negativi
+    if (newXp === null) return;
 
-	localStorage.setItem('dnd_poke_saves', JSON.stringify(saves));
-	renderSavedList();
+    const parsedLevel = Number.parseInt(newLevel, 10);
+    const parsedXp = Number.parseInt(newXp, 10);
 
-	// Se il Pokémon modificato è quello attualmente a schermo, aggiornalo!
-	if (currentPokemon && document.getElementById('custom-save-name').value === name) {
-		window.loadSaved(name);
-	}
+    if (
+        !Number.isInteger(parsedLevel) ||
+        !Number.isInteger(parsedXp) ||
+        parsedLevel < 1 ||
+        parsedLevel > 100 ||
+        parsedXp < 0
+    ) {
+        return alert('Valori non validi. Modifica annullata.');
+    }
+
+    saves[name].level = parsedLevel;
+    saves[name].xp = parsedXp;
+
+    localStorage.setItem(SAVE_KEY, JSON.stringify(saves));
+    renderSavedList();
+
+    if (currentPokemon && document.getElementById('custom-save-name').value === name) {
+        window.loadSaved(name);
+    }
 };
 
-window.deleteSaved = function (name) {
-	if (!confirm(`Sei sicuro di voler eliminare ${name} dal party?`)) return;
+window.deleteSaved = function(name) {
+    if (!confirm(`Sei sicuro di voler eliminare ${name} dal party?`)) return;
 
-	const saves = getSaves();
-	delete saves[name];
-	localStorage.setItem('dnd_poke_saves', JSON.stringify(saves));
-	renderSavedList();
+    const saves = getSaves();
+    delete saves[name];
+
+    localStorage.setItem(SAVE_KEY, JSON.stringify(saves));
+    renderSavedList();
 };
 
-// --- AGGIORNAMENTO INTERFACCIA --- //
+// -----------------------------------------------------------------------------
+// AUTOCOMPLETE: NAVIGAZIONE DA TASTIERA
+// -----------------------------------------------------------------------------
+
+function enableAutocompleteKeyboard(input, list) {
+    if (!input || !list) return;
+
+    let activeIndex = -1;
+
+    function getSuggestions() {
+        return Array.from(list.children).filter(item =>
+            item.offsetParent !== null
+        );
+    }
+
+    function highlight(items) {
+        items.forEach((item, index) => {
+            const active = index === activeIndex;
+
+            item.classList.toggle('active', active);
+            item.setAttribute('aria-selected', String(active));
+        });
+
+        if (items[activeIndex]) {
+            items[activeIndex].scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    input.addEventListener('keydown', event => {
+        const items = getSuggestions();
+
+        if (event.key === 'ArrowDown') {
+            if (!items.length) return;
+
+            event.preventDefault();
+            activeIndex = (activeIndex + 1) % items.length;
+            highlight(items);
+
+        } else if (event.key === 'ArrowUp') {
+            if (!items.length) return;
+
+            event.preventDefault();
+            activeIndex = activeIndex <= 0 ? items.length - 1 : activeIndex - 1;
+            highlight(items);
+
+        } else if (event.key === 'Enter') {
+            if (activeIndex >= 0 && items[activeIndex]) {
+                event.preventDefault();
+                items[activeIndex].click();
+
+                activeIndex = -1;
+                highlight(items);
+            }
+
+        } else if (event.key === 'Escape') {
+            list.classList.add('hidden');
+            activeIndex = -1;
+            highlight(items);
+
+        } else if (event.key === 'Tab') {
+            activeIndex = -1;
+            highlight(items);
+        }
+    });
+
+    input.addEventListener('input', () => {
+        delete input.dataset.selectedSlug;
+        activeIndex = -1;
+    });
+
+    const observer = new MutationObserver(() => {
+        activeIndex = -1;
+    });
+
+    observer.observe(list, { childList: true });
+}
+
+// -----------------------------------------------------------------------------
+// AGGIORNAMENTO INTERFACCIA
+// -----------------------------------------------------------------------------
+
 function updateUI() {
-	document.getElementById('display-name').innerText = currentPokemon.name;
-	document.getElementById('display-level').innerText = currentPokemon.level;
+    const pokemon = currentPokemon;
 
-	const natureObj = currentPokemon.nature ? NatureUtils.getNature(currentPokemon.nature) : null;
-	document.getElementById('display-nature').innerText = natureObj ? natureObj.it : 'Neutra';
+    document.getElementById('display-name').innerText =
+        pokemon.display_name || pokemon.name;
 
-	document.getElementById('poke-sprite').src = currentPokemon.sprite == null ? getSpriteUrl(currentPokemon.id) : currentPokemon.sprite;
+    document.getElementById('display-level').innerText = pokemon.level;
 
-	const typesContainer = document.getElementById('display-types');
-	typesContainer.innerHTML = '';
-	currentPokemon.type.forEach((t) => {
-		const span = document.createElement('span');
-		span.className = 'type-badge';
-		span.innerText = t;
-		typesContainer.appendChild(span);
-	});
+    const natureObj = pokemon.nature
+        ? NatureUtils.getNature(pokemon.nature)
+        : null;
 
-	document.getElementById('current-xp').innerText = currentPokemon.current_xp;
-	document.getElementById('xp-to-next').innerText = currentPokemon.xp_to_level;
-	document.getElementById('total-xp').innerText = currentPokemon.total_xp + currentPokemon.current_xp;
+    document.getElementById('display-nature').innerText =
+        natureObj ? natureObj.it : 'Neutra';
 
-	const xpPercent = currentPokemon.level === 100 ? 100 : (currentPokemon.current_xp / currentPokemon.xp_to_level) * 100;
-	document.getElementById('xp-fill').style.width = `${Math.min(100, Math.max(0, xpPercent))}%`;
+    // Selettore forme: i Fakemon non appartengono al catalogo PokéAPI.
+    if (formSelector && formSelectorContainer) {
+        let forms = [];
 
-	const tbody = document.getElementById('stats-body');
-	tbody.innerHTML = '';
-	const statNames = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+        if (pokemon.species_id && typeof PokemonCatalog !== 'undefined') {
+            forms = PokemonCatalog.getSpeciesForms(pokemon.species_id) || [];
+        }
 
-	statNames.forEach((stat) => {
-		const tr = document.createElement('tr');
+        if (forms.length > 1) {
+            formSelector.innerHTML = '';
 
-		const nameTd = document.createElement('td');
-		nameTd.style.fontWeight = 'bold';
-		nameTd.innerText = stat.toUpperCase();
+            forms.forEach(form => {
+                const option = document.createElement('option');
+                option.value = form.slug;
+                option.textContent = form.formEn || 'Standard';
+                option.selected = form.slug === pokemon.name;
+                formSelector.appendChild(option);
+            });
 
-		const baseTd = document.createElement('td');
-		baseTd.innerText = currentPokemon.base_stats[stat];
+            formSelectorContainer.classList.remove('hidden');
+        } else {
+            formSelectorContainer.classList.add('hidden');
+            formSelector.innerHTML = '';
+        }
+    }
 
-		const calcTd = document.createElement('td');
-		calcTd.innerText = currentPokemon.stats[stat];
+    // Sprite: prima lo sprite specifico, poi il fallback PokéAPI.
+    const spriteImg = document.getElementById('poke-sprite');
 
-		const dndTd = document.createElement('td');
-		const dndVal = currentPokemon.dnd_stats[stat];
+    spriteImg.onerror = () => {
+        if (
+            pokemon.sprite_fallback &&
+            spriteImg.src !== pokemon.sprite_fallback
+        ) {
+            spriteImg.src = pokemon.sprite_fallback;
 
-		if ((stat === 'atk' || stat === 'spa') && dndVal > 0) {
-			dndTd.innerText = `+${dndVal}`;
-		} else {
-			dndTd.innerText = dndVal;
-		}
+        } else if (
+            !pokemon.sprite_fallback &&
+            pokemon.id &&
+            spriteImg.src !== getSpriteUrl(pokemon.id)
+        ) {
+            spriteImg.src = getSpriteUrl(pokemon.id);
+        }
+    };
 
-		tr.appendChild(nameTd);
-		tr.appendChild(baseTd);
-		tr.appendChild(calcTd);
-		tr.appendChild(dndTd);
-		tbody.appendChild(tr);
-	});
+    spriteImg.src =
+        pokemon.sprite ||
+        pokemon.sprite_url ||
+        getSpriteUrl(pokemon.species_id || pokemon.id);
 
-	document.getElementById('display-tile').innerText = currentPokemon.tile ? currentPokemon.tile : 'N/D';
+    // Tipi
+    const typesContainer = document.getElementById('display-types');
+    typesContainer.innerHTML = '';
+
+    (pokemon.type || []).forEach(type => {
+        const span = document.createElement('span');
+        span.className = 'type-badge';
+        span.innerText = type;
+        typesContainer.appendChild(span);
+    });
+
+    // Esperienza
+    document.getElementById('current-xp').innerText = pokemon.current_xp;
+    document.getElementById('xp-to-next').innerText = pokemon.xp_to_level;
+
+    document.getElementById('total-xp').innerText =
+        (pokemon.total_xp || 0) + pokemon.current_xp;
+
+    const xpPercent = pokemon.level === 100
+        ? 100
+        : (pokemon.xp_to_level > 0
+            ? (pokemon.current_xp / pokemon.xp_to_level) * 100
+            : 0);
+
+    document.getElementById('xp-fill').style.width =
+        `${Math.min(100, Math.max(0, xpPercent))}%`;
+
+    // Statistiche
+    const tbody = document.getElementById('stats-body');
+    tbody.innerHTML = '';
+
+    const statNames = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+
+    statNames.forEach(stat => {
+        const row = document.createElement('tr');
+
+        const nameCell = document.createElement('td');
+        nameCell.style.fontWeight = 'bold';
+        nameCell.innerText = stat.toUpperCase();
+
+        const baseCell = document.createElement('td');
+        baseCell.innerText = pokemon.base_stats[stat];
+
+        const calculatedCell = document.createElement('td');
+        calculatedCell.innerText = pokemon.stats[stat];
+
+        const dndCell = document.createElement('td');
+        const dndValue = pokemon.dnd_stats[stat];
+
+        dndCell.innerText =
+            (stat === 'atk' || stat === 'spa') && dndValue > 0
+                ? `+${dndValue}`
+                : dndValue;
+
+        row.append(nameCell, baseCell, calculatedCell, dndCell);
+        tbody.appendChild(row);
+    });
+
+    document.getElementById('display-tile').innerText =
+        pokemon.tile ? pokemon.tile : 'N/D';
 }
