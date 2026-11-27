@@ -1,98 +1,98 @@
 class PmdSpriteUtils {
-  static TRACKER_URL = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/tracker.json';
-  static BASE_PORTRAIT_URL = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/portrait';
-  static trackerData = null;
-  static trackerPromise = null;
+	static TRACKER_URL = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/tracker.json';
+	static BASE_PORTRAIT_URL = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/refs/heads/master/portrait';
+	static trackerData = null;
+	static trackerPromise = null;
 
-  static FORM_ALIASES = {
-    alola: ['alola', 'alolan'],
-    galar: ['galar', 'galarian'],
-    hisui: ['hisui', 'hisuian'],
-    paldea: ['paldea', 'paldean'],
-    gmax: ['gigantamax', 'gmax'],
-    male: ['male', 'm'],
-    female: ['female', 'f'],
-    'mega-x': ['mega x', 'megax'],
-    'mega-y': ['mega y', 'megay']
-  };
+	static FORM_ALIASES = {
+		alola: ['alola', 'alolan'],
+		galar: ['galar', 'galarian'],
+		hisui: ['hisui', 'hisuian'],
+		paldea: ['paldea', 'paldean'],
+		gmax: ['gigantamax', 'gmax'],
+		male: ['male', 'm'],
+		female: ['female', 'f'],
+		'mega-x': ['mega x', 'megax'],
+		'mega-y': ['mega y', 'megay']
+	};
 
-  static normalizeFormName(str) {
-    return String(str || '')
-      .toLowerCase()
-      .replace(/['’\-_]/g, ' ')
-      .replace(/\bform\b/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
+	static normalizeFormName(str) {
+		return String(str || '')
+		.toLowerCase()
+		.replace(/['’\-_]/g, ' ')
+		.replace(/\bform\b/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	}
 
-  static async getTracker() {
-    if (this.trackerData) return this.trackerData;
-    if (this.trackerPromise) return this.trackerPromise;
+	static async getTracker() {
+		if (this.trackerData) return this.trackerData;
+		if (this.trackerPromise) return this.trackerPromise;
 
-    this.trackerPromise = fetch(this.TRACKER_URL)
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(data => {
-        this.trackerData = data;
-        return data;
-      })
-      .catch(err => {
-        console.warn('PMDCollab tracker.json non disponibile:', err);
-        return null;
-      })
-      .finally(() => {
-        this.trackerPromise = null;
-      });
+		this.trackerPromise = fetch(this.TRACKER_URL)
+		.then(res => {
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			return res.json();
+		})
+		.then(data => {
+			this.trackerData = data;
+			return data;
+		})
+		.catch(err => {
+			console.warn('PMDCollab tracker.json non disponibile:', err);
+			return null;
+		})
+		.finally(() => {
+			this.trackerPromise = null;
+		});
 
-    return this.trackerPromise;
-  }
+		return this.trackerPromise;
+	}
 
-  static hasNormalPortrait(node) {
-    if (!node) return false;
-    if (node.portrait_files && Object.keys(node.portrait_files).length > 0) return true;
-    return Boolean(node.portrait_complete);
-  }
+	static hasNormalPortrait(node) {
+		if (!node) return false;
+		if (node.portrait_files && Object.keys(node.portrait_files).length > 0) return true;
+		return Boolean(node.portrait_complete);
+	}
 
-  static async getPortraitUrl(speciesId, pokemonSlug, speciesSlug, fallbackUrl = null) {
-    const paddedSpecies = String(speciesId).padStart(4, '0');
-    const baseUrl = `${this.BASE_PORTRAIT_URL}/${paddedSpecies}/Normal.png`;
+	static async getPortraitUrl(speciesId, pokemonSlug, speciesSlug, fallbackUrl = null, isDefault = false) {
+		const paddedSpecies = String(speciesId).padStart(4, '0');
+		const baseUrl = `${this.BASE_PORTRAIT_URL}/${paddedSpecies}/Normal.png`;
 
-    // Forma base
-    if (!pokemonSlug || pokemonSlug === speciesSlug) {
-      return baseUrl;
-    }
+		// Base form (also covers PokéAPI slugs like deoxys-normal, giratina-altered, etc.)
+		if (isDefault || !pokemonSlug || pokemonSlug === speciesSlug) {
+			return baseUrl;
+		}
 
-    const suffix = pokemonSlug.startsWith(`${speciesSlug}-`)
-      ? pokemonSlug.slice(speciesSlug.length + 1)
-      : pokemonSlug;
+		const suffix = pokemonSlug.startsWith(`${speciesSlug}-`)
+			? pokemonSlug.slice(speciesSlug.length + 1)
+			: pokemonSlug;
 
-    const normSuffix = this.normalizeFormName(suffix);
-    const candidates = new Set([normSuffix, ...(this.FORM_ALIASES[suffix] || [])]);
+		const normSuffix = this.normalizeFormName(suffix);
+		const candidates = new Set([normSuffix, ...(this.FORM_ALIASES[suffix] || [])]);
 
-    const tracker = await this.getTracker();
-    const speciesNode = tracker?.[paddedSpecies];
-    const subgroups = speciesNode?.subgroups;
+		const tracker = await this.getTracker();
+		const speciesNode = tracker?.[paddedSpecies];
+		const subgroups = speciesNode?.subgroups;
 
-    if (subgroups) {
-      for (const [formIndex, formNode] of Object.entries(subgroups)) {
-        if (formIndex === '0000' || !formNode?.name) continue;
+		if (subgroups) {
+		for (const [formIndex, formNode] of Object.entries(subgroups)) {
+			if (formIndex === '0000' || !formNode?.name) continue;
 
-        const normPmdName = this.normalizeFormName(formNode.name);
-        const isMatch =
-          candidates.has(normPmdName) ||
-          Array.from(candidates).some(c => normPmdName.includes(c) || c.includes(normPmdName));
+			const normPmdName = this.normalizeFormName(formNode.name);
+			const isMatch =
+			candidates.has(normPmdName) ||
+			Array.from(candidates).some(c => normPmdName.includes(c) || c.includes(normPmdName));
 
-        if (isMatch && this.hasNormalPortrait(formNode)) {
-          return `${this.BASE_PORTRAIT_URL}/${paddedSpecies}/${formIndex}/Normal.png`;
-        }
-      }
-    }
+			if (isMatch && this.hasNormalPortrait(formNode)) {
+				return `${this.BASE_PORTRAIT_URL}/${paddedSpecies}/${formIndex}/Normal.png`;
+			}
+		}
+		}
 
-    // Se la forma non esiste ancora su PMDCollab, usa l'artwork PokéAPI o il ritratto base
-    return fallbackUrl || baseUrl;
-  }
+		// Se la forma non esiste ancora su PMDCollab, usa l'artwork PokéAPI o il ritratto base
+		return fallbackUrl || baseUrl;
+	}
 }
 
 
@@ -392,12 +392,14 @@ class Pokemon {
 		this.growth_rate = GrowthUtils.nameCorrector(data2.growth_rate.name);
 
 		const fallbackArtwork = data.sprites?.other?.['official-artwork']?.front_default || data.sprites?.front_default || getSpriteUrl(this.species_id);
-			this.sprite_fallback = fallbackArtwork;
-			this.sprite_url = await PmdSpriteUtils.getPortraitUrl(
+		this.sprite_fallback = fallbackArtwork;
+		
+		this.sprite_url = await PmdSpriteUtils.getPortraitUrl(
 			this.species_id,
 			this.name,
 			this.species_name,
-			fallbackArtwork
+			fallbackArtwork,
+			Boolean(data.is_default)
 		);
 
 		if (typeof PokemonCatalog !== 'undefined') {
@@ -415,17 +417,27 @@ class Pokemon {
 	levelUp(xp_gain) {
 		this.calculateXp();
 
-		this.current_xp += xp_gain;
-
-		while (this.current_xp >= this.xp_to_level) {
-			this.level += 1;
-			this.current_xp = this.current_xp - this.xp_to_level;
-			this.calculateXp();
-
-			if (this.level == 100) this.current_xp = 0;
+		if (this.level >= 100) {
+			this.level = 100;
+			this.current_xp = 0;
+			this.calculateStats();
+			this.calculateDNDStats();
+			return;
 		}
 
-		this.calculateXp();
+		this.current_xp += xp_gain;
+
+		while (this.level < 100 && this.current_xp >= this.xp_to_level) {
+			this.current_xp -= this.xp_to_level;
+			this.level += 1;
+			this.calculateXp();
+		}
+
+		if (this.level >= 100) {
+			this.level = 100;
+			this.current_xp = 0;
+		}
+
 		this.calculateStats();
 		this.calculateDNDStats();
 	}

@@ -1,7 +1,7 @@
 const PokemonCatalog = (() => {
-    const CACHE_KEY = 'pokeapi_bilingual_forms_v1';
+    const CACHE_KEY = 'pokeapi_bilingual_forms_v2';
     const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 giorni
-    const GRAPHQL_URL = 'https://beta.pokeapi.co/graphql/v1beta';
+    const GRAPHQL_URL = 'https://graphql.pokeapi.co/v1beta2';
 
     const COSMETIC_SUFFIXES = [
         '-cap', '-cosplay', '-rock-star', '-belle', '-pop-star',
@@ -14,6 +14,19 @@ const PokemonCatalog = (() => {
         hisui: { en: 'Hisuian Form', it: 'Forma di Hisui', prefixEn: 'Hisuian', suffixIt: 'di Hisui' },
         paldea: { en: 'Paldean Form', it: 'Forma di Paldea', prefixEn: 'Paldean', suffixIt: 'di Paldea' }
     };
+
+    const DEFAULT_FORM_SLUGS = new Set([
+        'deoxys-normal', 'wormadam-plant', 'giratina-altered', 'shaymin-land',
+        'basculin-red-striped', 'darmanitan-standard', 'tornadus-incarnate',
+        'thundurus-incarnate', 'landorus-incarnate', 'keldeo-ordinary',
+        'meloetta-aria', 'meowstic-male', 'aegislash-shield', 'pumpkaboo-average',
+        'gourgeist-average', 'zygarde-50', 'oricorio-baile', 'lycanroc-midday',
+        'wishiwashi-solo', 'minior-red-meteor', 'mimikyu-disguised', 'toxtricity-amped',
+        'eiscue-ice', 'indeedee-male', 'morpeko-full-belly', 'urshifu-single-strike',
+        'basculegion-male', 'enamorus-incarnate', 'oinkologne-male',
+        'maushold-family-of-four', 'squawkabilly-green-plumage', 'palafin-zero',
+        'tatsugiri-curly', 'dudunsparce-two-segment'
+    ]);
 
     let entries = [];
     let baseEntries = [];
@@ -58,7 +71,7 @@ const PokemonCatalog = (() => {
             .map(w => w.charAt(0).toUpperCase() + w.slice(1))
             .join(' ');
     }
-
+    
     function buildFormLabels(speciesEn, speciesIt, pokeSlug, isDefault, formInfo) {
         if (isDefault) {
             return {
@@ -66,21 +79,21 @@ const PokemonCatalog = (() => {
                 itName: speciesIt,
                 formEn: null,
                 formIt: null,
-                displayLabel: speciesIt !== speciesEn ? `${speciesIt} / ${speciesEn}` : speciesEn
+                displayLabel: speciesIt
             };
         }
 
-        const formNames = formInfo?.pokemon_v2_pokemonformnames || [];
-        const apiFormEn = formNames.find(n => n.language_id === 9)?.form_name || '';
-        const apiFormIt = formNames.find(n => n.language_id === 8)?.form_name || '';
+        const formNames = formInfo?.pokemonformnames || [];
+        const apiFormEn = formNames.find(n => n.language_id === 9)?.name || '';
+        const apiFormIt = formNames.find(n => n.language_id === 8)?.name || '';
 
         const rawSuffix = formInfo?.form_name || pokeSlug.replace(/^[^-]+-/, '');
         const regionKey = Object.keys(REGION_LABELS).find(
             r => rawSuffix === r || rawSuffix.startsWith(`${r}-`)
         );
 
-        let formEn = apiFormEn || (regionKey ? REGION_LABELS[regionKey].en : titleCase(rawSuffix));
-        let formIt = apiFormIt || (regionKey ? REGION_LABELS[regionKey].it : formEn);
+        const formEn = apiFormEn || (regionKey ? REGION_LABELS[regionKey].en : titleCase(rawSuffix));
+        const formIt = apiFormIt || (regionKey ? REGION_LABELS[regionKey].it : formEn);
 
         const enName = regionKey && rawSuffix === regionKey
             ? `${REGION_LABELS[regionKey].prefixEn} ${speciesEn}`
@@ -90,11 +103,7 @@ const PokemonCatalog = (() => {
             ? `${speciesIt} ${REGION_LABELS[regionKey].suffixIt}`
             : `${speciesIt} (${formIt})`;
 
-        const displayLabel = speciesIt !== speciesEn
-            ? `${speciesIt} / ${speciesEn} (${formEn})`
-            : `${speciesEn} (${formEn})`;
-
-        return { enName, itName, formEn, formIt, displayLabel };
+        return { enName, itName, formEn, formIt, displayLabel: itName };
     }
 
     function indexEntries(rawList) {
@@ -177,32 +186,33 @@ const PokemonCatalog = (() => {
 
         return entry;
     }
+    
     async function fetchFromGraphQL() {
         const query = `
             query AllPokemonForms {
-                pokemon_v2_pokemonspecies(order_by: {id: asc}) {
+                pokemonspecies(order_by: {id: asc}) {
                     id
                     name
-                    pokemon_v2_pokemonspeciesnames(where: {language_id: {_in: [8, 9]}}) {
+                    pokemonspeciesnames(where: {language_id: {_in: [8, 9]}}) {
                         language_id
                         name
                     }
-                    pokemon_v2_pokemons(order_by: {id: asc}) {
+                    pokemons(order_by: {id: asc}) {
                         id
                         name
                         is_default
                         base_experience
-                        pokemon_v2_pokemonstats(order_by: {stat_id: asc}) {
+                        pokemonstats(order_by: {stat_id: asc}) {
                             base_stat
                         }
-                        pokemon_v2_pokemontypes(order_by: {slot: asc}) {
+                        pokemontypes(order_by: {slot: asc}) {
                             type_id
                         }
-                        pokemon_v2_pokemonforms(limit: 1) {
-                            form_name
-                            pokemon_v2_pokemonformnames(where: {language_id: {_in: [8, 9]}}) {
+                        pokemonforms(limit: 1) {
+                            name
+                            pokemonformnames(where: {language_id: {_in: [8, 9]}}) {
                                 language_id
-                                form_name
+                                name
                             }
                         }
                     }
@@ -217,34 +227,35 @@ const PokemonCatalog = (() => {
         });
         if (!res.ok) throw new Error(`GraphQL HTTP ${res.status}`);
         const json = await res.json();
-        if (json.errors || !json.data?.pokemon_v2_pokemonspecies) {
+        if (json.errors || !json.data?.pokemonspecies) {
+            console.error('Dettaglio errori GraphQL:', json.errors || json);
             throw new Error('Risposta GraphQL non valida');
         }
 
         const result = [];
-        for (const sp of json.data.pokemon_v2_pokemonspecies) {
-            const names = sp.pokemon_v2_pokemonspeciesnames || [];
+        for (const sp of json.data.pokemonspecies) {
+            const names = sp.pokemonspeciesnames || [];
             const speciesEn = names.find(n => n.language_id === 9)?.name || titleCase(sp.name);
             const speciesIt = names.find(n => n.language_id === 8)?.name || speciesEn;
 
-            const pokes = sp.pokemon_v2_pokemons || [];
+            const pokes = sp.pokemons || [];
             const defaultPoke = pokes.find(p => p.is_default) || pokes[0];
             if (!defaultPoke) continue;
 
-            const defStats = statsSignature(defaultPoke.pokemon_v2_pokemonstats);
-            const defTypes = typesSignature(defaultPoke.pokemon_v2_pokemontypes);
+            const defStats = statsSignature(defaultPoke.pokemonstats);
+            const defTypes = typesSignature(defaultPoke.pokemontypes);
             const defXp = defaultPoke.base_experience;
 
             for (const p of pokes) {
                 if (!p.is_default) {
                     if (isCosmeticSlug(p.name)) continue;
-                    const sameStats = statsSignature(p.pokemon_v2_pokemonstats) === defStats;
-                    const sameTypes = typesSignature(p.pokemon_v2_pokemontypes) === defTypes;
+                    const sameStats = statsSignature(p.pokemonstats) === defStats;
+                    const sameTypes = typesSignature(p.pokemontypes) === defTypes;
                     const sameXp = p.base_experience === defXp;
                     if (sameStats && sameTypes && sameXp) continue;
                 }
 
-                const formInfo = p.pokemon_v2_pokemonforms?.[0] || null;
+                const formInfo = p.pokemonforms?.[0] || null;
                 const labels = buildFormLabels(speciesEn, speciesIt, p.name, p.is_default, formInfo);
 
                 result.push({
@@ -271,19 +282,27 @@ const PokemonCatalog = (() => {
         const data = await res.json();
         return data.results
             .filter(p => !isCosmeticSlug(p.name))
-            .map((p, idx) => ({
-                id: idx + 1,
-                speciesId: idx + 1,
-                slug: p.name,
-                isDefault: !p.name.includes('-'),
-                speciesEn: titleCase(p.name),
-                speciesIt: titleCase(p.name),
-                enName: titleCase(p.name),
-                itName: titleCase(p.name),
-                formEn: null,
-                formIt: null,
-                displayLabel: titleCase(p.name)
-            }));
+            .map((p, idx) => {
+                const isDefaultForm = !p.name.includes('-') || DEFAULT_FORM_SLUGS.has(p.name);
+                const baseSlug = DEFAULT_FORM_SLUGS.has(p.name)
+                    ? p.name.split('-')[0]
+                    : p.name;
+                const label = titleCase(baseSlug);
+
+                return {
+                    id: idx + 1,
+                    speciesId: idx + 1,
+                    slug: p.name, // Keep 'deoxys-normal' so PokéAPI fetch succeeds
+                    isDefault: isDefaultForm,
+                    speciesEn: label,
+                    speciesIt: label,
+                    enName: label,
+                    itName: label,
+                    formEn: null,
+                    formIt: null,
+                    displayLabel: label
+                };
+            });
     }
 
     async function ensureLoaded() {
@@ -397,12 +416,14 @@ const PokemonCatalog = (() => {
         const found = bySlug.get(slug);
         if (found) {
             return {
-                displayName: found.displayLabel,
-                formName: found.formEn || found.formIt || null
+                displayName: found.itName || found.displayLabel,
+                formName: found.formIt || found.formEn || null
             };
         }
+
+        const itSpeciesName = speciesData?.names?.find(n => n.language?.name === 'it')?.name;
         return {
-            displayName: speciesData?.name || slug,
+            displayName: itSpeciesName || speciesData?.name || slug,
             formName: null
         };
     }

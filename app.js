@@ -492,7 +492,7 @@ function updateUI() {
             forms.forEach(form => {
                 const option = document.createElement('option');
                 option.value = form.slug;
-                option.textContent = form.formEn || 'Standard';
+                option.textContent = form.formIt || form.formEn || 'Standard';
                 option.selected = form.slug === pokemon.name;
                 formSelector.appendChild(option);
             });
@@ -534,7 +534,7 @@ function updateUI() {
 
     (pokemon.type || []).forEach(type => {
         const span = document.createElement('span');
-        span.className = 'type-badge';
+        span.className = `type-badge type-${String(type).toLowerCase()}`;
         span.innerText = type;
         typesContainer.appendChild(span);
     });
